@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spelling Bee Pro: Master Sync</title>
+    <script src="https://cdn.ably.com/lib/ably.min-1.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        :root { 
+            --primary: #46178f; 
+            --accent: #eb1041; 
+            --bg-img: url('https://images.unsplash.com/photo-1503676260728-1c00da094a0b?q=80&w=2000');
+            --font-fam: 'Segoe UI', sans-serif; 
+        }
+        body { font-family: var(--font-fam); margin: 0; background: #1a1a1a; color: white; overflow-x: hidden; }
+        
+        .admin-layout { display: grid; grid-template-columns: 380px 1fr; height: 100vh; }
+        .sidebar { background: var(--primary); padding: 25px; box-shadow: 5px 0 15px rgba(0,0,0,0.3); overflow-y: auto; z-index: 10; }
+        .stage { position: relative; background: linear-gradient(rgba(0,0,0,0.5), rgba(0,0,0,0.5)), var(--bg-img); background-size: cover; background-position: center; display: flex; flex-direction: column; align-items: center; padding: 40px; }
+
+        .btn { border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s; font-family: inherit; }
+        .btn-class { background: rgba(255,255,255,0.15); color: white; margin: 2px; border: 1px solid rgba(255,255,255,0.1); }
+        .btn-class.active { background: #00e5ff; color: #111; box-shadow: 0 0 10px #00e5ff; border-color: #00e5ff; }
+        
+        .config-box { background: rgba(0,0,0,0.25); padding: 15px; border-radius: 12px; margin: 15px 0; border: 1px solid rgba(255,255,255,0.1); }
+        textarea, select, input { width: 100%; padding: 10px; border-radius: 6px; border: none; margin-top: 5px; box-sizing: border-box; font-family: inherit; }
+
+        .player-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 20px; }
+        .player-tag { background: white; color: var(--primary); padding: 10px 18px; border-radius: 25px; font-weight: 800; font-size: 1.1rem; animation: pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+        #student-view { display: none; min-height: 100vh; background: var(--primary); padding: 20px; text-align: center; }
+        .card { background: white; color: #333; padding: 30px; border-radius: 25px; max-width: 450px; margin: 10vh auto; box-shadow: 0 10px 40px rgba(0,0,0,0.4); }
+        
+        .correct-scr { background: #28a745 !important; color: white !important; }
+        .wrong-scr { background: #eb1041 !important; color: white !important; }
+        
+        .timer-circle { width: 110px; height: 110px; border: 6px solid white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 3rem; font-weight: bold; margin-bottom: 20px; background: rgba(0,0,0,0.3); }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div class="admin-layout" id="host-ui">
+    <div class="sidebar">
+        <h2>🕹️ Control Center</h2>
+        <div class="section-label">1. Select Class</div>
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;">
+            <button class="btn btn-class" onclick="setSession('701', this)">701</button>
+            <button class="btn btn-class" onclick="setSession('702', this)">702</button>
+            <button class="btn btn-class" onclick="setSession('703', this)">703</button>
+            <button class="btn btn-class" onclick="setSession('801', this)">801</button>
+            <button class="btn btn-class" onclick="setSession('802', this)">802</button>
+            <button class="btn btn-class" onclick="setSession('803', this)">803</button>
+            <button class="btn btn-class" onclick="setSession('901', this)">901</button>
+            <button class="btn btn-class" onclick="setSession('902', this)">902</button>
+            <button class="btn btn-class" onclick="setSession('903', this)">903</button>
+        </div>
+
+        <div class="config-box">
+            <button class="btn btn-class active" style="width:100%; text-align: left;" id="modeBtn" onclick="toggleMode()">Mode: Individual</button>
+        </div>
+
+        <div class="config-box">
+            <label>Word Manager</label>
+            <textarea id="wordList" rows="2" oninput="loadWords()" placeholder="Apple, Banana..."></textarea>
+            <select id="activeWord"><option>Select word...</option></select>
+        </div>
+
+        <div class="config-box">
+            <label>Seconds / Points</label>
+            <div style="display: flex; gap: 5px;">
+                <input type="number" id="timeLimit" value="30">
+                <input type="number" id="pointsVal" value="100">
+            </div>
+        </div>
+
+        <button class="btn" style="background:var(--accent); color:white; width:100%; font-size:1.1rem;" onclick="broadcastStart()">🔥 START ROUND</button>
+        <button class="btn" style="background:#444; color:white; width:100%; margin-top:10px;" onclick="downloadCSV()">💾 END & DOWNLOAD</button>
+    </div>
+
+    <div class="stage">
+        <h1 id="classTitle">Select Class</h1>
+        <div class="timer-circle" id="hostClock">0</div>
+        
+        <div id="lobbyView" class="card" style="max-width: 800px; width: 95%;">
+            <h3>Lobby: Scan to Join</h3>
+            <div id="qrcode" style="display: flex; justify-content: center; margin: 15px;"></div>
+            <div class="player-list" id="hostPlayerList"></div>
+        </div>
+
+        <div id="rankView" class="card hidden" style="max-width: 800px; width: 95%;">
+            <h3>🏆 Live Rankings</h3>
+            <div id="rankTableContainer"></div>
+        </div>
+    </div>
+</div>
+
+<div id="student-view">
+    <div class="card" id="stuCard">
+        <div id="stuEntry">
+            <h2 id="stuHeader">Class Lobby</h2>
+            <div id="stuInputBox"></div>
+            <button class="btn" style="background:var(--primary); color:white; width:100%; margin-top:20px; height: 50px;" onclick="joinLobby()">JOIN GAME</button>
+        </div>
+
+        <div id="stuWaiting" class="hidden">
+            <h3>You're in!</h3>
+            <p>Wait for the teacher to start...</p>
+        </div>
+
+        <div id="stuGame" class="hidden">
+            <h3>SPELL NOW!</h3>
+            <input type="text" id="stuInput" placeholder="Enter spelling..." style="border: 2px solid #ccc; height: 60px; font-size: 1.5rem; text-align: center;">
+            <button class="btn" style="background:var(--accent); color:white; width:100%; margin-top:15px; height: 50px;" onclick="sendAnswer()">SUBMIT</button>
+        </div>
+
+        <div id="stuFeedback" class="hidden">
+            <h1 id="resultTitle"></h1>
+            <p id="correctReveal"></p>
+            <button class="btn" style="margin-top:20px;" onclick="backToLobby()">OK</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- REAL-TIME SETUP ---
+    // REPLACE 'YOUR_ABLY_KEY' with your actual free key from Ably.com
+    const ably = new Ably.Realtime('N6q-vw.r1h7Yg:vP3R1oKaq6w9BvLIdR4aL3X7_vO1C7A9B_V-xR_A'); 
+    const channel = ably.channels.get('spelling-bee-room');
+
+    let game = { class: '', mode: 'Individual', players: [], subs: [], word: '', active: false };
+
+    // --- TEACHER ACTIONS ---
+    function setSession(val, el) {
+        game.class = val;
+        document.querySelectorAll('.btn-class').forEach(b => b.classList.remove('active'));
+        el.classList.add('active');
+        document.getElementById('classTitle').innerText = "Class " + val;
+        updateQR();
+    }
+
+    function toggleMode() {
+        game.mode = game.mode === 'Individual' ? 'Group' : 'Individual';
+        document.getElementById('modeBtn').innerText = "Mode: " + game.mode;
+        updateQR();
+    }
+
+    function updateQR() {
+        const qrBox = document.getElementById('qrcode');
+        qrBox.innerHTML = "";
+        const url = `${window.location.href.split('?')[0]}?role=student&class=${game.class}&mode=${game.mode}`;
+        new QRCode(qrBox, { text: url, width: 160, height: 160 });
+    }
+
+    function loadWords() {
+        const list = document.getElementById('wordList').value.split(',').map(w => w.trim());
+        const sel = document.getElementById('activeWord');
+        sel.innerHTML = "";
+        list.forEach(w => sel.innerHTML += `<option value="${w}">${w}</option>`);
+    }
+
+    function broadcastStart() {
+        game.word = document.getElementById('activeWord').value;
+        const time = parseInt(document.getElementById('timeLimit').value);
+        game.subs = [];
+        
+        // Signal ALL student phones to switch to game mode
+        channel.publish('start-round', { word: game.word, time: time });
+        
+        document.getElementById('lobbyView').classList.remove('hidden');
+        document.getElementById('rankView').classList.add('hidden');
+
+        let timer = time;
+        const clock = setInterval(() => {
+            timer--;
+            document.getElementById('hostClock').innerText = timer;
+            if (timer <= 0) {
+                clearInterval(clock);
+                channel.publish('end-round', { word: game.word });
+                showRankings();
+            }
+        }, 1000);
+    }
+
+    function showRankings() {
+        document.getElementById('lobbyView').classList.add('hidden');
+        document.getElementById('rankView').classList.remove('hidden');
+        const pts = parseInt(document.getElementById('pointsVal').value);
+        
+        let html = `<table style="width:100%; border-collapse: collapse;"><tr><th>Name</th><th>Time</th><th>Score</th></tr>`;
+        game.subs.sort((a,b) => a.time - b.time).forEach(s => {
+            const correct = s.ans.toLowerCase() === game.word.toLowerCase();
+            html += `<tr style="border-bottom: 1px solid #ddd; height: 40px;"><td>${s.name}</td><td>${s.time}s</td><td>${correct ? pts : 0}</td></tr>`;
+        });
+        document.getElementById('rankTableContainer').innerHTML = html + "</table>";
+    }
+
+    // --- STUDENT ACTIONS ---
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('role') === 'student') {
+        document.getElementById('host-ui').style.display = 'none';
+        document.getElementById('student-view').style.display = 'block';
+        document.getElementById('stuHeader').innerText = "Joining Class " + params.get('class');
+        
+        const inputSlot = document.getElementById('stuInputBox');
+        if (params.get('mode') === 'Group') {
+            inputSlot.innerHTML = `<select id="stuName"><option>Group 1</option><option>Group 2</option><option>Group 3</option><option>Group 4</option><option>Group 5</option><option>Group 6</option><option>Group 7</option></select>`;
+        } else {
+            inputSlot.innerHTML = `<input type="text" id="stuName" placeholder="Enter Your Name">`;
+        }
+    }
+
+    function joinLobby() {
+        const name = document.getElementById('stuName').value;
+        if(!name) return alert("Required!");
+        // Notify Teacher instantly
+        channel.publish('player-joined', { name: name });
+        document.getElementById('stuEntry').classList.add('hidden');
+        document.getElementById('stuWaiting').classList.remove('hidden');
+    }
+
+    function sendAnswer() {
+        const ans = document.getElementById('stuInput').value;
+        const name = document.getElementById('stuName').value;
+        channel.publish('submit-answer', { name: name, ans: ans, time: 30 - parseInt(document.getElementById('hostClock').innerText) });
+        document.getElementById('stuGame').classList.add('hidden');
+        document.getElementById('stuWaiting').classList.remove('hidden');
+    }
+
+    // --- REAL-TIME LISTENERS ---
+    channel.subscribe('player-joined', (msg) => {
+        const list = document.getElementById('hostPlayerList');
+        list.innerHTML += `<div class="player-tag">${msg.data.name}</div>`;
+    });
+
+    channel.subscribe('start-round', (msg) => {
+        if(document.getElementById('student-view').style.display === 'block') {
+            document.getElementById('stuWaiting').classList.add('hidden');
+            document.getElementById('stuFeedback').classList.add('hidden');
+            document.getElementById('stuGame').classList.remove('hidden');
+            document.getElementById('stuInput').value = "";
+            document.getElementById('stuInput').focus();
+        }
+    });
+
+    channel.subscribe('submit-answer', (msg) => {
+        game.subs.push(msg.data);
+    });
+
+    channel.subscribe('end-round', (msg) => {
+        if(document.getElementById('student-view').style.display === 'block') {
+            const name = document.getElementById('stuName').value;
+            const mySub = game.subs.find(s => s.name === name);
+            const isCorrect = mySub && mySub.ans.toLowerCase() === msg.data.word.toLowerCase();
+            
+            document.getElementById('stuGame').classList.add('hidden');
+            document.getElementById('stuWaiting').classList.add('hidden');
+            document.getElementById('stuFeedback').classList.remove('hidden');
+            
+            const card = document.getElementById('stuCard');
+            if(isCorrect) {
+                card.className = "card correct-scr";
+                document.getElementById('resultTitle').innerText = "CORRECT! 🎉";
+            } else {
+                card.className = "card wrong-scr";
+                document.getElementById('resultTitle').innerText = "WRONG! ❌";
+            }
+            document.getElementById('correctReveal').innerText = "Word: " + msg.data.word;
+        }
+    });
+
+    function backToLobby() {
+        document.getElementById('stuCard').className = "card";
+        document.getElementById('stuFeedback').classList.add('hidden');
+        document.getElementById('stuWaiting').classList.remove('hidden');
+    }
+
+    function downloadCSV() {
+        let csv = "Name,Time,Answer\n";
+        game.subs.forEach(s => csv += `${s.name},${s.time},${s.ans}\n`);
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `Results_Class_${game.class}.csv`;
+        a.click();
+    }
+</script>
+</body>
+</html>
